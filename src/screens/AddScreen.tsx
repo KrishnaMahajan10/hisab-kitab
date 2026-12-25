@@ -12,8 +12,8 @@ import {
   type Account,
   type Person,
 } from '../db/repo';
-import { SplitPicker } from '../components/SplitPicker';
-import { sharesTotal, type Shares } from '../splits';
+import { alertSplitProblem, SplitPicker } from '../components/SplitPicker';
+import { NO_SPLIT, parseRupees, sharesTotal, withAmount, type SplitDraft } from '../splits';
 import { formatMoney, spacing, useTheme } from '../theme';
 
 const QUICK_AMOUNTS = [20, 50, 100, 200, 500];
@@ -32,15 +32,20 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
   const [accountId, setAccountId] = useState<number | null>(null);
   const [entryKind, setEntryKind] = useState<EntryKind>('Expense');
   const [people, setPeople] = useState<Person[]>([]);
-  const [shares, setShares] = useState<Shares>({});
+  const [split, setSplit] = useState<SplitDraft>(NO_SPLIT);
 
   const direction: 'debit' | 'credit' = entryKind === 'Income' ? 'credit' : 'debit';
   const categoryOptions = categories.forDirection(direction);
 
   const changeEntryKind = (next: EntryKind) => {
     setEntryKind(next);
-    if (next === 'Income') setShares({});
+    if (next === 'Income') setSplit(NO_SPLIT);
     setCategory(next === 'Income' ? 'Salary' : 'Food & Dining');
+  };
+
+  const changeAmount = (next: string) => {
+    setAmount(next);
+    setSplit((current) => withAmount(current, parseRupees(next)));
   };
 
   const load = useCallback(async () => {
@@ -57,17 +62,15 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
     void load();
   }, [load]);
 
-  const parsedPaise = (() => {
-    const value = Number.parseFloat(amount.replace(/,/g, ''));
-    if (!Number.isFinite(value) || value <= 0) return null;
-    return Math.round(value * 100);
-  })();
+  const parsedPaise = parseRupees(amount);
 
   const save = async () => {
-    if (parsedPaise === null) {
+    if (parsedPaise === 0) {
       Alert.alert('Enter an amount', 'Amount must be a number greater than zero.');
       return;
     }
+
+    if (alertSplitProblem(split, parsedPaise)) return;
 
     const now = Date.now();
     const insertedId = await insertTransaction(db, {
@@ -86,12 +89,12 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
       dedupKey: `manual|${now}|${parsedPaise}|${Math.random().toString(36).slice(2, 10)}`,
     });
 
-    const owed = sharesTotal(shares);
+    const owed = sharesTotal(split.shares);
     if (insertedId !== null && owed > 0) {
       await replaceSplits(
         db,
         insertedId,
-        Object.entries(shares).map(([personId, amountPaise]) => ({
+        Object.entries(split.shares).map(([personId, amountPaise]) => ({
           personId: Number(personId),
           amountPaise,
           direction: 'owed_to_me' as const,
@@ -101,7 +104,7 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
 
     setAmount('');
     setTitle('');
-    setShares({});
+    setSplit(NO_SPLIT);
     onChanged();
     Alert.alert(
       'Saved',
@@ -114,12 +117,13 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
   return (
     <ScrollView
       style={{ backgroundColor: theme.bg }}
-      contentContainerStyle={styles.container}>
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled">
       <SectionTitle>Amount</SectionTitle>
       <Card>
         <TextInput
           value={amount}
-          onChangeText={setAmount}
+          onChangeText={changeAmount}
           keyboardType="decimal-pad"
           placeholder="0.00"
           placeholderTextColor={theme.textMuted}
@@ -130,7 +134,7 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
             <Button
               key={value}
               label={`₹${value}`}
-              onPress={() => setAmount(String(value))}
+              onPress={() => changeAmount(String(value))}
               style={styles.quickButton}
             />
           ))}
@@ -171,9 +175,9 @@ export default function AddScreen({ onChanged }: { onChanged: () => void }) {
         <Card>
           <SplitPicker
             people={people}
-            shares={shares}
-            amountPaise={parsedPaise ?? 0}
-            onChange={setShares}
+            split={split}
+            amountPaise={parsedPaise}
+            onChange={setSplit}
           />
         </Card>
       ) : null}

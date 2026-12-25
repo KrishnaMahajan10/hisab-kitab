@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import {
   SafeAreaProvider,
   SafeAreaView,
@@ -92,7 +99,9 @@ function Shell() {
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.bg }]} edges={['top']}>
-      <View style={styles.content}>
+      {/* The window does not resize for the keyboard, so without this it covers
+          whatever is being typed low on a screen, such as the split amounts. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.content}>
         {tab === 'home' ? <HomeScreen refreshToken={refreshToken} onChanged={bump} /> : null}
         {tab === 'review' ? <ReviewScreen onChanged={bump} /> : null}
         {tab === 'add' ? <AddScreen onChanged={bump} /> : null}
@@ -100,7 +109,7 @@ function Shell() {
           <HistoryScreen refreshToken={refreshToken} onChanged={bump} />
         ) : null}
         {tab === 'setup' ? <SetupScreen onChanged={bump} /> : null}
-      </View>
+      </KeyboardAvoidingView>
 
       <View
         style={[

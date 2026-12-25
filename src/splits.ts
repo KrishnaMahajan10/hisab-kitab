@@ -142,3 +142,83 @@ export function toggleSharePerson(
   }
   return next;
 }
+
+/**
+ * How a bill is being divided. `equal` shares are always derived from the amount;
+ * `custom` shares are what the user typed, so nothing may recompute them.
+ */
+export type SplitMode = 'equal' | 'custom';
+
+export type SplitDraft = { mode: SplitMode; shares: Shares };
+
+export const NO_SPLIT: SplitDraft = { mode: 'equal', shares: {} };
+
+function divideEqually(shares: Shares, amountPaise: number): Shares {
+  // The amount field passes through empty while it is being retyped. Dividing
+  // nothing would drop everyone selected, so wait for a real figure.
+  if (amountPaise <= 0) return shares;
+  const ids = Object.keys(shares).map(Number);
+  return Object.fromEntries(
+    splitEvenlyWithMe(amountPaise, ids).map((share) => [share.personId, share.amountPaise])
+  );
+}
+
+/** Reopens stored shares in the mode they were evidently entered in. */
+export function draftFromShares(shares: Shares, amountPaise: number): SplitDraft {
+  // Compared as sorted values: which friend got a spare paisa depends on the
+  // order they were selected in, and that is not stored.
+  const sorted = (values: Shares) => Object.values(values).sort((a, b) => a - b).join();
+  const equal = sorted(shares) === sorted(divideEqually(shares, amountPaise));
+  return { mode: equal ? 'equal' : 'custom', shares };
+}
+
+/** Switching to custom keeps the equal figures as a starting point to adjust. */
+export function withMode(draft: SplitDraft, mode: SplitMode, amountPaise: number): SplitDraft {
+  return {
+    mode,
+    shares: mode === 'equal' ? divideEqually(draft.shares, amountPaise) : draft.shares,
+  };
+}
+
+/** Keeps equal shares in step with an edited amount; typed shares stay as typed. */
+export function withAmount(draft: SplitDraft, amountPaise: number): SplitDraft {
+  return withMode(draft, draft.mode, amountPaise);
+}
+
+export function togglePerson(
+  draft: SplitDraft,
+  personId: number,
+  amountPaise: number
+): SplitDraft {
+  if (draft.mode === 'equal') {
+    return { ...draft, shares: toggleSharePerson(draft.shares, personId, amountPaise) };
+  }
+  const shares = { ...draft.shares };
+  if (personId in shares) delete shares[personId];
+  else shares[personId] = 0;
+  return { ...draft, shares };
+}
+
+export function withShare(draft: SplitDraft, personId: number, sharePaise: number): SplitDraft {
+  return { ...draft, shares: { ...draft.shares, [personId]: sharePaise } };
+}
+
+/** Reads a typed rupee amount. Anything that is not a positive number is zero. */
+export function parseRupees(text: string): number {
+  const value = Number.parseFloat(text.replace(/,/g, ''));
+  return Number.isFinite(value) && value > 0 ? Math.round(value * 100) : 0;
+}
+
+export type SplitProblem = 'over' | 'missing';
+
+/**
+ * Why a split cannot be saved, or null. Shares above the bill would make your
+ * own spending negative, and a blank share would silently drop that person.
+ */
+export function splitProblem(draft: SplitDraft, amountPaise: number): SplitProblem | null {
+  if (sharesTotal(draft.shares) > amountPaise) return 'over';
+  if (draft.mode === 'custom' && Object.values(draft.shares).some((share) => share <= 0)) {
+    return 'missing';
+  }
+  return null;
+}

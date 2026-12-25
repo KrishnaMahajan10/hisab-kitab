@@ -8,6 +8,14 @@ import {
   sharesTotal,
   toggleSharePerson,
   type Shares,
+  NO_SPLIT,
+  draftFromShares,
+  parseRupees,
+  splitProblem,
+  togglePerson,
+  withAmount,
+  withMode,
+  withShare,
 } from './splits';
 
 let failures = 0;
@@ -160,6 +168,43 @@ check('a changed amount re-divides against the new total',
 const premature = toggleSharePerson({}, 1, 0);
 check('a zero amount produces no shares', Object.keys(premature).length === 0, JSON.stringify(premature));
 check('and no NaN total', sharesTotal(premature) === 0, String(sharesTotal(premature)));
+
+console.log('\nUnequal splits\n');
+
+// ₹1000 between you and two friends who owe ₹500 and ₹200.
+let custom = togglePerson(togglePerson(NO_SPLIT, 1, 100000), 2, 100000);
+custom = withMode(custom, 'custom', 100000);
+check('switching to unequal starts from the equal figures', custom.shares[1] === 33333);
+custom = withShare(withShare(custom, 1, 50000), 2, 20000);
+check('each person keeps the amount typed for them',
+  custom.shares[1] === 50000 && custom.shares[2] === 20000, JSON.stringify(custom));
+check('you keep whatever is left', 100000 - sharesTotal(custom.shares) === 30000);
+check('a valid unequal split can be saved', splitProblem(custom, 100000) === null);
+
+const joined = togglePerson(custom, 3, 100000);
+check('adding someone leaves typed shares alone', joined.shares[1] === 50000 && joined.shares[2] === 20000);
+check('a blank share is caught', splitProblem(joined, 100000) === 'missing');
+check('removing them again is fine', splitProblem(togglePerson(joined, 3, 100000), 100000) === null);
+
+check('changing the bill leaves typed shares alone', withAmount(custom, 90000).shares[1] === 50000);
+check('shares above the bill are caught', splitProblem(custom, 60000) === 'over');
+check('friends may owe the whole bill', splitProblem(custom, 70000) === null);
+check('going back to equal re-divides', withMode(custom, 'equal', 100000).shares[1] === 33333);
+
+const equal = togglePerson(NO_SPLIT, 1, 100000);
+check('an equal split follows the bill', withAmount(equal, 60000).shares[1] === 30000);
+check('clearing the amount to retype it keeps people selected',
+  withAmount(withAmount(equal, 0), 60000).shares[1] === 30000);
+
+check('a stored unequal split reopens as unequal', draftFromShares(custom.shares, 100000).mode === 'custom');
+check('a stored equal split reopens as equal', draftFromShares({ 1: 33333, 2: 33333 }, 100000).mode === 'equal');
+// 100001p over three is 33334/33334/33333, and either friend may hold the spare.
+check('paisa order does not make an equal split look unequal',
+  draftFromShares({ 1: 33333, 2: 33334 }, 100001).mode === 'equal');
+check('no split reopens as equal', draftFromShares({}, 100000).mode === 'equal');
+
+check('typed amounts are read as paise', parseRupees('1,250.50') === 125050);
+check('blank and negative amounts are zero', parseRupees('') === 0 && parseRupees('-5') === 0);
 
 console.log(failures === 0 ? '\nAll assertions passed\n' : `\n${failures} assertion(s) failed\n`);
 process.exit(failures === 0 ? 0 : 1);

@@ -199,6 +199,7 @@ Two rules keep that figure honest, and both differ from the spending totals on p
 - **A shared payment counts at full face value.** The whole sum left your account that day even
   though part of it was somebody else's share, and it comes back as its own credit when they pay
   you. The spending total counts only your share; the balance counts what actually left.
+  Shares can be equal or typed in per person, and whatever nobody else owes is yours.
 
 Unreviewed rows are held back from the headline and offered separately ("3 still waiting in Review —
 confirm them and this becomes ₹41,200"), so a number that has not been checked yet can never quietly
@@ -468,7 +469,8 @@ suite finishes in under a second.
 | `npm run test:labels` | Row titles and provenance tags |
 | `npm run test:totals` | Which categories count toward spending |
 | `npm run test:backup` | Backup payload, and refusing a newer-schema restore |
-| `npm run test:splits` | Even shares that add up, and who owes what |
+| `npm run test:splits` | Equal and unequal shares that add up, and who owes what |
+| `npm run test:split-totals` | Home and History totals with shared payments, against a real database |
 | `npm run test:balance` | Balance projection, and when a reading is true |
 
 Every test asserts a behaviour rather than an implementation detail, and several exist specifically

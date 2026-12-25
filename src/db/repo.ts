@@ -63,7 +63,8 @@ const MOVED = '(SELECT name FROM categories WHERE money_moved = 1)';
 
 // What you lent out on a payment: the shares you assigned to someone else.
 // Subtracted from spending whether or not they have paid you back, because the
-// money was never yours to spend.
+// money was never yours to spend. The id must name its table: splits has an id
+// of its own, so a bare `id` in here would match that instead of the payment.
 const LENT = (id: string): string => `COALESCE((SELECT SUM(amount_paise) FROM splits
                  WHERE transaction_id = ${id} AND direction = 'owed_to_me'), 0)`;
 
@@ -73,7 +74,7 @@ const LENT = (id: string): string => `COALESCE((SELECT SUM(amount_paise) FROM sp
  * test lives inside each CASE rather than in the WHERE clause so the entry count
  * still covers every row in the period.
  */
-function totalsSelect(prefix = ''): string {
+function totalsSelect(prefix = 'transactions.'): string {
   const category = `${prefix}category`;
   const amount = `${prefix}amount_paise`;
   const direction = `${prefix}direction`;
@@ -728,7 +729,7 @@ export async function rangeSummary(
   // The breakdowns answer "where did my money go", so a relocation of your own
   // money would only crowd out the categories you actually spent in.
   const byCategory = await db.getAllAsync<{ category: string; total: number }>(
-    `SELECT category, SUM(amount_paise - ${LENT('id')}) AS total
+    `SELECT category, SUM(amount_paise - ${LENT('transactions.id')}) AS total
        FROM transactions
       WHERE status = 'confirmed'
         AND direction = 'debit'

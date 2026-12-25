@@ -12,8 +12,14 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { Badge, Button, Card, ChipGrid, ChipRow, EmptyState } from '../components/ui';
 import { useCategories } from '../categories';
-import { SplitPicker } from '../components/SplitPicker';
-import { sharesTotal, type Shares } from '../splits';
+import { alertSplitProblem, SplitPicker } from '../components/SplitPicker';
+import {
+  draftFromShares,
+  sharesTotal,
+  splitProblem,
+  type Shares,
+  type SplitDraft,
+} from '../splits';
 import {
   confirmTransaction,
   deleteAllPending,
@@ -41,7 +47,7 @@ function orderWithSelectedFirst(options: readonly string[], selected: string): s
 type Draft = {
   category: string;
   accountId: number | null;
-  shares: Shares;
+  split: SplitDraft;
   title: string;
   merchant: string;
   note: string;
@@ -66,7 +72,6 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
     ]);
     setPending(rows);
     setAccounts(accountRows);
-    setPeople(peopleRows.filter((person) => !person.archived));
 
     // A split made before confirming has to survive a refresh, so it is read
     // back rather than reset to empty.
@@ -80,6 +85,14 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
       }
       stored.set(row.id, shares);
     }
+    // Someone archived since still has to be visible on a payment they share,
+    // or their amount would count towards the total with no way to see it.
+    setPeople(
+      peopleRows.filter(
+        (person) =>
+          !person.archived || [...stored.values()].some((shares) => person.id in shares)
+      )
+    );
     setDrafts((previous) => {
       const next: Record<number, Draft> = {};
       for (const row of rows) {
@@ -87,7 +100,7 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
           previous[row.id] ?? {
             category: row.category,
             accountId: row.account_id,
-            shares: stored.get(row.id) ?? {},
+            split: draftFromShares(stored.get(row.id) ?? {}, row.amount_paise),
             title: row.title ?? '',
             merchant: row.merchant ?? '',
             note: row.note ?? '',
@@ -116,13 +129,14 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
   const confirm = async (row: TransactionWithAccount) => {
     const draft = drafts[row.id];
     if (!draft) return;
+    if (alertSplitProblem(draft.split, row.amount_paise)) return;
 
     // Splits are written before the row leaves the queue, so confirming never
     // loses a share that was set here.
     await replaceSplits(
       db,
       row.id,
-      Object.entries(draft.shares).map(([personId, amountPaise]) => ({
+      Object.entries(draft.split.shares).map(([personId, amountPaise]) => ({
         personId: Number(personId),
         amountPaise,
         direction: 'owed_to_me' as const,
@@ -149,13 +163,25 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
   };
 
   const confirmAll = async () => {
+    // Checked before anything is written, so one bad split cannot leave the
+    // queue half confirmed. The card is opened to show which one it is.
+    const blocked = pending.find((row) => {
+      const draft = drafts[row.id];
+      return draft && splitProblem(draft.split, row.amount_paise) !== null;
+    });
+    if (blocked) {
+      patchDraft(blocked.id, { expanded: true });
+      alertSplitProblem(drafts[blocked.id].split, blocked.amount_paise);
+      return;
+    }
+
     for (const row of pending) {
       const draft = drafts[row.id];
       if (!draft) continue;
       await replaceSplits(
         db,
         row.id,
-        Object.entries(draft.shares).map(([personId, amountPaise]) => ({
+        Object.entries(draft.split.shares).map(([personId, amountPaise]) => ({
           personId: Number(personId),
           amountPaise,
           direction: 'owed_to_me' as const,
@@ -211,6 +237,7 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
     <ScrollView
       style={{ backgroundColor: theme.bg }}
       contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.accent} />
       }>
@@ -249,7 +276,7 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
                     {formatMoney(row.amount_paise)}
                   </Text>
                   <View style={styles.badges}>
-                    {sharesTotal(draft.shares) > 0 ? (
+                    {sharesTotal(draft.split.shares) > 0 ? (
                       <Badge label="SPLIT" tone="muted" />
                     ) : null}
                     <Badge label={originBadge(row)} />
@@ -321,9 +348,9 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
                     {row.direction === 'debit' ? (
                       <SplitPicker
                         people={people}
-                        shares={draft.shares}
+                        split={draft.split}
                         amountPaise={row.amount_paise}
-                        onChange={(next) => patchDraft(row.id, { shares: next })}
+                        onChange={(next) => patchDraft(row.id, { split: next })}
                       />
                     ) : null}
 

@@ -31,8 +31,15 @@ import {
 } from '../components/ui';
 import { useCategories } from '../categories';
 import { usePreferences } from '../preferences';
-import { SplitPicker } from '../components/SplitPicker';
-import { type Shares } from '../splits';
+import { alertSplitProblem, SplitPicker } from '../components/SplitPicker';
+import {
+  draftFromShares,
+  NO_SPLIT,
+  parseRupees,
+  withAmount,
+  type Shares,
+  type SplitDraft,
+} from '../splits';
 import {
   deleteTransaction,
   deleteTransactions,
@@ -121,8 +128,8 @@ export default function HistoryScreen({
   // separate flag that could disagree with it.
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [people, setPeople] = useState<Person[]>([]);
-  // personId -> paise they owe on the row being edited. Empty means no split.
-  const [shares, setShares] = useState<Shares>({});
+  // Who owes what on the row being edited.
+  const [split, setSplit] = useState<SplitDraft>(NO_SPLIT);
 
   const range = useMemo(() => rangeOf(filters, new Date(), cycleStartDay), [filters, cycleStartDay]);
   const chips = useMemo(() => activeChips(filters, cycleStartDay), [filters, cycleStartDay]);
@@ -183,18 +190,20 @@ export default function HistoryScreen({
   const openEditor = (row: TransactionWithAccount) => {
     setEditing(row);
     setDraft(toDraft(row));
-    setShares({});
+    setSplit(NO_SPLIT);
     void (async () => {
       const [peopleRows, splitRows] = await Promise.all([
         listPeople(db),
         listSplitsForTransaction(db, row.id),
       ]);
-      setPeople(peopleRows.filter((person) => !person.archived));
       const loaded: Shares = {};
-      for (const split of splitRows) {
-        if (split.direction === 'owed_to_me') loaded[split.personId] = split.amountPaise;
+      for (const entry of splitRows) {
+        if (entry.direction === 'owed_to_me') loaded[entry.personId] = entry.amountPaise;
       }
-      setShares(loaded);
+      // Someone archived since still has to be visible on a payment they share,
+      // or their amount would count towards the total with no way to see it.
+      setPeople(peopleRows.filter((person) => !person.archived || person.id in loaded));
+      setSplit(draftFromShares(loaded, row.amount_paise));
     })();
   };
 
@@ -202,7 +211,7 @@ export default function HistoryScreen({
     setEditing(null);
     setDraft(null);
     setShowPicker(false);
-    setShares({});
+    setSplit(NO_SPLIT);
   };
 
   const patch = (next: Partial<Draft>) =>
@@ -210,17 +219,19 @@ export default function HistoryScreen({
 
   const save = async () => {
     if (!editing || !draft) return;
-    const rupees = Number.parseFloat(draft.amount.replace(/,/g, ''));
-    if (!Number.isFinite(rupees) || rupees <= 0) {
+    const amountPaise = parseRupees(draft.amount);
+    if (amountPaise === 0) {
       Alert.alert('Check the amount', 'Amount must be a number greater than zero.');
       return;
     }
+
+    if (alertSplitProblem(split, amountPaise)) return;
 
     setSaving(true);
     const merchant = draft.merchant.trim() || null;
     await updateTransaction(db, editing.id, {
       accountId: draft.accountId,
-      amountPaise: Math.round(rupees * 100),
+      amountPaise,
       direction: draft.direction,
       title: draft.title.trim() || null,
       merchant,
@@ -232,9 +243,9 @@ export default function HistoryScreen({
     await replaceSplits(
       db,
       editing.id,
-      Object.entries(shares).map(([personId, amountPaise]) => ({
+      Object.entries(split.shares).map(([personId, sharePaise]) => ({
         personId: Number(personId),
-        amountPaise,
+        amountPaise: sharePaise,
         direction: 'owed_to_me' as const,
       }))
     );
@@ -545,7 +556,7 @@ export default function HistoryScreen({
             onPress={closeEditor}
           />
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior="padding"
             style={styles.sheetWrap}>
             <View
               style={[
@@ -584,7 +595,10 @@ export default function HistoryScreen({
                     <Text style={[styles.label, { color: theme.textMuted }]}>Amount</Text>
                     <TextInput
                       value={draft.amount}
-                      onChangeText={(text) => patch({ amount: text })}
+                      onChangeText={(text) => {
+                        patch({ amount: text });
+                        setSplit((current) => withAmount(current, parseRupees(text)));
+                      }}
                       keyboardType="decimal-pad"
                       style={[
                         styles.input,
@@ -704,13 +718,9 @@ export default function HistoryScreen({
                     {draft.direction === 'debit' ? (
                       <SplitPicker
                         people={people}
-                        shares={shares}
-                        amountPaise={
-                          Math.round(
-                            (Number.parseFloat(draft.amount.replace(/,/g, '')) || 0) * 100
-                          )
-                        }
-                        onChange={setShares}
+                        split={split}
+                        amountPaise={parseRupees(draft.amount)}
+                        onChange={setSplit}
                       />
                     ) : null}
 

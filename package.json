@@ -48,6 +48,7 @@
     "test:table": "tsx src/import/table.test.ts",
     "test:rules": "tsx src/parse/rules.test.ts",
     "test:splits": "tsx src/splits.test.ts",
+    "test:split-totals": "tsx src/db/splits-totals.test.ts",
     "test:balance": "tsx src/balance.test.ts"
   },
   "private": true
